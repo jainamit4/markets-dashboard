@@ -81,9 +81,14 @@ for (const symbol of symbols) {
       currency: result.meta?.currency,
       shortName: result.meta?.shortName,
       regularMarketPrice: result.meta?.regularMarketPrice,
+      regularMarketTime: result.meta?.regularMarketTime,
       points,
     };
     console.log(`${symbol} ${range} n=${points.length}`);
+  }
+  if (Object.keys(payload.ranges).length === 0) {
+    console.warn(`skip ${symbol}: no ranges fetched, leaving existing file`);
+    continue;
   }
   const dest = path.join(outDir, fileName(symbol));
   await fs.writeFile(dest, JSON.stringify(payload));

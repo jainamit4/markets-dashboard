@@ -113,7 +113,7 @@ Each card is that currency **against the US dollar**, using Yahoo’s USD/XXX `=
 - Indian rupee (`INR=X`) — rupees per 1 USD
 - British pound (`GBP=X`) — pounds per 1 USD
 - Euro (`EUR=X`) — euros per 1 USD
-- Iranian rial (`IRR=X`) — rials per 1 USD (Yahoo’s print; official vs parallel-market convention can jump in the history)
+- Iranian rial (`IRR=X`) — **official / CBI-style** rials per 1 USD from Yahoo, with a separate **open-market (street)** print from [Bonbast](https://www.bonbast.com/) (toman × 10 = rials; TGJU `price_dollar_rl` if Bonbast is unreachable). Yahoo’s 1Y history is clipped to the latest quoting convention and isolated bad ticks are dropped so range % is not a 40× scale jump.
 - Argentine peso (`ARS=X`) — pesos per 1 USD
 - Brazilian real (`BRL=X`) — reais per 1 USD
 
@@ -172,7 +172,8 @@ Direct `query1.finance.yahoo.com` is attempted as a last live path. If live fetc
 | Indian rupee | `INR=X` | INR per 1 USD |
 | British pound | `GBP=X` | GBP per 1 USD |
 | Euro | `EUR=X` | EUR per 1 USD |
-| Iranian rial | `IRR=X` | IRR per 1 USD |
+| Iranian rial (official / CBI-style) | `IRR=X` | IRR per 1 USD |
+| Iranian rial (open / street market) | Bonbast (TGJU fallback) via `/api/irr-open-market` | IRR per 1 USD (toman × 10) |
 | Argentine peso | `ARS=X` | ARS per 1 USD |
 | Brazilian real | `BRL=X` | BRL per 1 USD |
 | Japan 10-year JGB | FRED `IRLTLT01JPM156N` | % per annum, monthly average |
@@ -220,6 +221,7 @@ Only Google’s 0.24 Wh/prompt figure is a published production measurement; eve
 
 - Fetch layer: `src/lib/marketData.ts` (live Yahoo or official FRED/Tesouro → sample JSON)
 - Yahoo proxy: `api/yahoo.ts` (Vercel Edge; nested `/api/yahoo/*` rewritten here) and `workers/yahoo-proxy/` (Cloudflare)
+- IRR open-market: `api/irr-open-market.ts` (Bonbast street USD/IRR in rials, TGJU fallback)
 - Yield proxies: `api/fred.ts` (FRED CSV → JSON) and `api/tesouro.ts` (Tesouro Direto CSV → NTN-F nearest-10y JSON); Vite serves the same paths in `npm run dev` / `preview`
 - Time windows: `src/lib/ranges.ts`
 - AI panel config: `src/data/aiPricing.ts`

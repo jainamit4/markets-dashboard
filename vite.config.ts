@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { proxyFredSeries } from "./api/_lib/fredProxy";
+import { proxyIrrOpenMarket } from "./api/_lib/irrOpenMarket";
 import { proxyTesouroNtnf10y } from "./api/_lib/tesouroProxy";
 
 const hostedOnVercel = Boolean(
@@ -24,7 +25,11 @@ const yahooProxy = {
 function officialYieldApi(): Plugin {
   const middleware = async (req: any, res: any, next: () => void) => {
     const url = req.url ?? "";
-    if (!url.startsWith("/api/fred") && !url.startsWith("/api/tesouro")) {
+    if (
+      !url.startsWith("/api/fred") &&
+      !url.startsWith("/api/tesouro") &&
+      !url.startsWith("/api/irr-open-market")
+    ) {
       next();
       return;
     }
@@ -39,7 +44,9 @@ function officialYieldApi(): Plugin {
     });
     const response = url.startsWith("/api/tesouro")
       ? await proxyTesouroNtnf10y(request)
-      : await proxyFredSeries(request);
+      : url.startsWith("/api/irr-open-market")
+        ? await proxyIrrOpenMarket(request)
+        : await proxyFredSeries(request);
     res.statusCode = response.status;
     response.headers.forEach((value, key) => {
       res.setHeader(key, value);

@@ -1,6 +1,7 @@
-import type { DataSource, MarketSeries, SeriesPoint, SeriesSpec, TimeRange } from "../types";
+import type { DataSource, MarketSeries, OpenMarketPrint, SeriesPoint, SeriesSpec, TimeRange } from "../types";
 import { fetchOfficialJson, filterOfficialByRange } from "./officialYields";
 import { filterPointsByRange, sampleRangeKey, yahooParams } from "./ranges";
+import { cleanMarketPoints, pickSaneLast } from "./seriesHygiene";
 
 type YahooChartResponse = {
   chart?: {
@@ -10,6 +11,7 @@ type YahooChartResponse = {
         symbol?: string;
         shortName?: string;
         regularMarketPrice?: number;
+        regularMarketTime?: number;
         chartPreviousClose?: number;
       };
       timestamp?: number[];
@@ -29,10 +31,14 @@ type SampleFile = {
       currency?: string;
       shortName?: string;
       regularMarketPrice?: number;
+      regularMarketTime?: number;
       points: SeriesPoint[];
     }
   >;
 };
+
+/** FX and other Yahoo prints that have not ticked in this long are marked stale. */
+const STALE_AFTER_MS = 48 * 60 * 60 * 1000;
 
 const sampleCache = new Map<string, Promise<SampleFile>>();
 
@@ -41,6 +47,7 @@ function parseYahoo(json: YahooChartResponse, symbol: string): {
   currency?: string;
   last?: number;
   shortName?: string;
+  quoteTime?: number;
 } {
   const result = json.chart?.result?.[0];
   if (!result) {
@@ -56,12 +63,99 @@ function parseYahoo(json: YahooChartResponse, symbol: string): {
   }
   const lastFromMeta = result.meta?.regularMarketPrice;
   const last = lastFromMeta ?? points[points.length - 1]?.v;
+  const metaTime = result.meta?.regularMarketTime;
+  const quoteTime =
+    metaTime != null && Number.isFinite(metaTime) && metaTime > 0
+      ? metaTime * 1000
+      : points[points.length - 1]?.t;
   return {
     points,
     currency: result.meta?.currency,
     last,
     shortName: result.meta?.shortName,
+    quoteTime,
   };
+}
+
+function joinNotes(...parts: Array<string | undefined>): string | undefined {
+  const text = parts.filter(Boolean).join(" ");
+  return text || undefined;
+}
+
+function applyYahooHygiene(
+  spec: SeriesSpec,
+  rawPoints: SeriesPoint[],
+  rawLast: number | undefined,
+): { points: SeriesPoint[]; last?: number; note?: string } {
+  const hygiene = cleanMarketPoints(rawPoints);
+  return {
+    points: hygiene.points,
+    last: pickSaneLast(rawLast, hygiene.points),
+    note: joinNotes(spec.note, hygiene.conventionNote, hygiene.outlierNote),
+  };
+}
+
+function isStale(quoteTime: number | undefined, now = Date.now()): boolean {
+  if (quoteTime == null || !Number.isFinite(quoteTime)) return false;
+  return now - quoteTime > STALE_AFTER_MS;
+}
+
+function snapshotQuoteTime(fetchedAt: string, points: SeriesPoint[]): number | undefined {
+  const parsed = Date.parse(fetchedAt);
+  if (Number.isFinite(parsed)) return parsed;
+  return points[points.length - 1]?.t;
+}
+
+function openMarketUrls(): string[] {
+  const urls: string[] = [];
+  const raw = import.meta.env.VITE_YAHOO_PROXY_BASE?.trim();
+  if (raw) {
+    urls.push(`${raw.replace(/\/+$/, "")}/api/irr-open-market`);
+  }
+  urls.push("/api/irr-open-market");
+  return urls;
+}
+
+async function loadOpenMarketPrint(signal: AbortSignal): Promise<OpenMarketPrint> {
+  const fallback: OpenMarketPrint = {
+    label: "Open market (street)",
+    unit: "IRR / $1",
+    sourceLabel: "Open-market USD/IRR",
+    footnote: "1 toman = 10 rials. No live street print was fetched; the Yahoo series above is official / CBI-style.",
+    unavailableNote:
+      "Open-market (street) rate unavailable from Bonbast or TGJU. Not fabricating a value. Yahoo IRR=X is the official / CBI-style print.",
+  };
+  let lastError = fallback.unavailableNote;
+  for (const url of openMarketUrls()) {
+    try {
+      const res = await fetch(url, { signal, headers: { Accept: "application/json" } });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        rials?: number;
+        toman?: number;
+        sourceLabel?: string;
+        footnote?: string;
+        asOf?: string;
+        error?: string;
+      };
+      if (json?.ok && json.rials != null && Number.isFinite(json.rials)) {
+        return {
+          label: "Open market (street)",
+          last: json.rials,
+          unit: "IRR / $1",
+          sourceLabel: json.sourceLabel ?? "Open-market USD/IRR",
+          footnote: json.footnote ?? "1 toman = 10 rials.",
+          toman: json.toman,
+          asOf: json.asOf,
+        };
+      }
+      if (typeof json?.error === "string" && json.error.trim()) lastError = json.error;
+      else if (!res.ok) lastError = `${res.status} ${res.statusText}`;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : lastError;
+    }
+  }
+  return { ...fallback, unavailableNote: lastError };
 }
 
 async function fetchJson(url: string, signal: AbortSignal): Promise<unknown> {
@@ -290,13 +384,19 @@ export async function loadMarketSeries(
 
   const { interval } = yahooParams(range);
   let liveError: string | undefined;
+  const lastLabel = spec.openMarket === "irr-street" ? "Official / CBI-style" : undefined;
+  const openMarketPromise =
+    spec.openMarket === "irr-street" ? loadOpenMarketPrint(signal) : Promise.resolve(undefined);
 
   try {
     const live = await fetchYahooLive(spec.symbol, range, signal);
-    let points = live.points;
-    let last = live.last;
-    let note = spec.note;
+    const cleaned = applyYahooHygiene(spec, live.points, live.last);
+    let points = cleaned.points;
+    let last = cleaned.last;
+    let note = cleaned.note;
     let quotePrint: MarketSeries["quotePrint"];
+    const quoteTime = live.quoteTime ?? points[points.length - 1]?.t;
+    const openMarket = await openMarketPromise;
 
     if (spec.quoteSymbol) {
       try {
@@ -321,36 +421,45 @@ export async function loadMarketSeries(
         currency: live.currency,
         points,
         last,
+        lastLabel,
         source: "live" satisfies DataSource,
         sourceLabel: `Yahoo Finance ${spec.symbol}`,
         note,
         fetchedAt: new Date().toISOString(),
+        quoteTime,
+        quoteTimeSource: "yahoo",
+        stale: isStale(quoteTime),
         interval,
         quotePrint,
+        openMarket,
       };
     }
 
     if (range === "1D") {
       const recovered = await recoverLastSession(spec.symbol, signal);
       if (recovered) {
+        const recoveredClean = applyYahooHygiene(spec, recovered.points, recovered.points[recovered.points.length - 1]?.v);
         return {
           symbol: spec.symbol,
           title: spec.title,
           unit: spec.unit,
           currency: recovered.currency ?? live.currency,
-          points: recovered.points,
-          last: recovered.points[recovered.points.length - 1].v,
+          points: recoveredClean.points,
+          last: recoveredClean.last,
+          lastLabel,
           source: "live" satisfies DataSource,
           sourceLabel: `Yahoo Finance ${spec.symbol}`,
-          note: [
-            spec.note,
+          note: joinNotes(
+            recoveredClean.note,
             "Market closed — Yahoo's 1d window returned no bars, so the chart shows the last 24 hours of trading from the live 5d series.",
-          ]
-            .filter(Boolean)
-            .join(" "),
+          ),
           fetchedAt: new Date().toISOString(),
+          quoteTime,
+          quoteTimeSource: "yahoo",
+          stale: isStale(quoteTime),
           interval: "5m",
           quotePrint,
+          openMarket,
         };
       }
     }
@@ -368,24 +477,31 @@ export async function loadMarketSeries(
     throw new Error(liveError || `No data for ${spec.symbol}`);
   }
 
+  const cleanedSample = applyYahooHygiene(spec, sample.points, sample.last);
+  const quoteTime = snapshotQuoteTime(sample.fetchedAt, cleanedSample.points);
+  const openMarket = await openMarketPromise;
+
   return {
     symbol: spec.symbol,
     title: spec.title,
     unit: spec.unit,
     currency: sample.currency,
-    points: sample.points,
-    last: sample.last,
+    points: cleanedSample.points,
+    last: cleanedSample.last,
+    lastLabel,
     source: "sample",
     sourceLabel: `Cached Yahoo snapshot (${spec.symbol})`,
-    note: [
-      spec.note,
+    note: joinNotes(
+      cleanedSample.note,
       liveError
         ? `Live feed unavailable (${liveError}). Showing labeled sample snapshot.`
         : "Showing labeled sample snapshot.",
-    ]
-      .filter(Boolean)
-      .join(" "),
+    ),
     fetchedAt: sample.fetchedAt,
+    quoteTime,
+    quoteTimeSource: "snapshot",
+    stale: isStale(quoteTime),
     interval: sample.interval ?? interval,
+    openMarket,
   };
 }

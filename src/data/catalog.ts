@@ -188,13 +188,14 @@ export const currencySpecs: SeriesSpec[] = [
   {
     id: "irr",
     title: "Iranian rial",
-    subtitle: "USD/IRR · IRR=X · rials per 1 US dollar",
+    subtitle: "Official / CBI-style USD/IRR · Yahoo IRR=X · rials per 1 US dollar",
     symbol: "IRR=X",
     unit: "IRR / $1",
     sampleFile: "IRR_X.json",
     accent: "gold",
+    openMarket: "irr-street",
     note:
-      "Yahoo’s USD/IRR history can switch between official and parallel-market conventions; values are Yahoo closes, not a constructed unofficial rate.",
+      "Yahoo IRR=X is the official / CBI-style rate (close to the Central Bank transfer print), not the Tehran open (street) market.",
   },
   {
     id: "ars",
