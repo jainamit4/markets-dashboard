@@ -1,5 +1,5 @@
 import { PriceChart } from "./PriceChart";
-import { formatPct, formatPrice } from "../lib/format";
+import { formatEtDateTime, formatPct, formatPrice } from "../lib/format";
 import { windowChange } from "../lib/ranges";
 import type { LoadState, MarketSeries, SeriesSpec } from "../types";
 
@@ -81,22 +81,56 @@ export function ChartCard({ spec, state }: Props) {
           <h3>{spec.title}</h3>
           <p className="card-sub">{spec.subtitle}</p>
         </div>
-        <span className={series.source === "live" ? "badge badge-live" : "badge badge-sample"}>
-          {series.source === "live" ? "Live" : "Sample"}
-        </span>
+        <div className="card-badges">
+          <span className={series.source === "live" ? "badge badge-live" : "badge badge-sample"}>
+            {series.source === "live" ? "Live" : "Sample"}
+          </span>
+          {series.stale ? <span className="badge badge-stale">Stale</span> : null}
+        </div>
       </header>
       <div className="card-metrics">
-        <div className="last">{last != null ? formatPrice(last, series.unit) : "—"}</div>
+        <div className="last">
+          {last != null ? formatPrice(last, series.unit) : "—"}
+          {series.lastLabel ? <span className="last-label">{series.lastLabel}</span> : null}
+        </div>
         {change ? (
           <div className={up ? "chg up" : "chg down"}>
             {formatPct(change.pct)} <span className="chg-win">range</span>
           </div>
         ) : null}
       </div>
+      {series.quoteTime != null ? (
+        <p className="card-asof">
+          {series.quoteTimeSource === "snapshot" ? "Snapshot as of " : "As of "}
+          {formatEtDateTime(series.quoteTime)}
+        </p>
+      ) : null}
       {series.quotePrint ? (
         <div className="quote-print">
           {series.quotePrint.label}: {formatPrice(series.quotePrint.last, series.quotePrint.currency)}
         </div>
+      ) : null}
+      {series.openMarket ? (
+        series.openMarket.last != null ? (
+          <div className="alt-print">
+            <div className="alt-print-head">
+              <span className="alt-print-label">{series.openMarket.label}</span>
+              <span className="alt-print-val">
+                {formatPrice(series.openMarket.last, series.openMarket.unit)}
+              </span>
+            </div>
+            <p className="alt-print-note">
+              {series.openMarket.toman != null
+                ? `${formatPrice(series.openMarket.toman, "toman / $1")} · `
+                : ""}
+              {series.openMarket.sourceLabel}
+              {series.openMarket.asOf ? ` · ${series.openMarket.asOf}` : ""}
+              {` · ${series.openMarket.footnote}`}
+            </p>
+          </div>
+        ) : (
+          <p className="alt-print alt-print-missing">{series.openMarket.unavailableNote}</p>
+        )
       ) : null}
       {series.points.length >= 2 ? (
         <PriceChart series={series} color={color} />

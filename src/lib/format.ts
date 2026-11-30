@@ -57,6 +57,18 @@ export function formatTime(ts: number, interval?: string): string {
   return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
 
+export function formatEtDateTime(ts: number): string {
+  return new Date(ts).toLocaleString("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+}
+
 export function formatUsd(value: number, digits = 2): string {
   return nf({
     style: "currency",

@@ -9,6 +9,17 @@ export type SeriesPoint = {
   v: number;
 };
 
+export type OpenMarketPrint = {
+  label: string;
+  last?: number;
+  unit: string;
+  sourceLabel: string;
+  footnote: string;
+  toman?: number;
+  asOf?: string;
+  unavailableNote?: string;
+};
+
 export type MarketSeries = {
   symbol: string;
   title: string;
@@ -16,12 +27,19 @@ export type MarketSeries = {
   currency?: string;
   points: SeriesPoint[];
   last?: number;
+  /** Extra label on the last print (e.g. official / CBI-style). */
+  lastLabel?: string;
   source: DataSource;
   sourceLabel: string;
   note?: string;
   fetchedAt: string;
+  /** Yahoo regularMarketTime, or snapshot fetchedAt, in epoch ms. */
+  quoteTime?: number;
+  quoteTimeSource?: "yahoo" | "snapshot";
+  stale?: boolean;
   interval?: string;
   quotePrint?: { label: string; last: number; currency?: string };
+  openMarket?: OpenMarketPrint;
 };
 
 export type SeriesSpec = {
@@ -49,6 +67,8 @@ export type SeriesSpec = {
    * Used instead of a made-up chart. Live is not attempted when this is set and provider is omitted.
    */
   unavailableReason?: string;
+  /** Fetch a Tehran street USD/IRR print (Bonbast, TGJU fallback) alongside Yahoo. */
+  openMarket?: "irr-street";
 };
 
 export type LoadState<T> =
